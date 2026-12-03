@@ -1,0 +1,6 @@
+{
+  "name": "Spiga · Luisa Spagnoli FW26 Performance",
+  "description": "Dashboard di analisi sell-in, consegne e sell-out per la boutique Spiga (Dubai) — Collezione Luisa Spagnoli FW26.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
