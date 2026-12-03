@@ -424,7 +424,11 @@ function sellOutColorMatchesProduct(
 export function mergeSellInAndSellOut(
   orders: OrderItem[],
   sellOutRows: SellOutRow[],
-): { products: MergedProduct[]; summary: ReconciliationSummary } {
+): {
+  products: MergedProduct[];
+  excludedProducts: MergedProduct[];
+  summary: ReconciliationSummary;
+} {
   interface MutableGroup {
     styleName: string;
     styleClean: string;
@@ -623,7 +627,7 @@ export function mergeSellInAndSellOut(
     }
   }
 
-  const products: MergedProduct[] = Array.from(groupMap.entries()).map(([key, g]) => {
+  const allMerged: MergedProduct[] = Array.from(groupMap.entries()).map(([key, g]) => {
     const stockInStore = g.hasSellOutEntry
       ? Math.max(0, g.unitsReceived - g.unitsSold)
       : 0;
@@ -682,20 +686,33 @@ export function mergeSellInAndSellOut(
     };
   });
 
+  const hasSellOutDataset = sellOutRows.length > 0;
+  const products = hasSellOutDataset
+    ? allMerged.filter((p) => p.hasSellOutEntry)
+    : allMerged;
+  const excludedProducts = hasSellOutDataset
+    ? allMerged.filter((p) => !p.hasSellOutEntry)
+    : [];
+
   const distinctStyles = new Set(products.map((p) => p.styleClean)).size;
+  const rawJoorOrdered = allMerged.reduce((a, p) => a + p.unitsOrdered, 0);
 
   return {
     products,
+    excludedProducts,
     summary: {
       sellInRows: orders.length,
       sellOutRows: sellOutRows.length,
       matchedSellOutRows,
       unmatchedSellOutRows: Math.max(0, sellOutRows.length - matchedSellOutRows),
       totalOrdered: products.reduce((a, p) => a + p.unitsOrdered, 0),
+      rawJoorOrdered,
       totalReceived: products.reduce((a, p) => a + p.unitsReceived, 0),
       totalSold: products.reduce((a, p) => a + p.unitsSold, 0),
       totalInStoreStock: products.reduce((a, p) => a + p.stockInStore, 0),
       totalPendingDelivery: products.reduce((a, p) => a + p.pendingDelivery, 0),
+      excludedSkus: excludedProducts.length,
+      excludedUnits: excludedProducts.reduce((a, p) => a + p.unitsOrdered, 0),
       distinctStyles,
       distinctSkus: products.length,
     },
@@ -706,6 +723,7 @@ export async function loadDefaultSpigaDatasets(): Promise<{
   orders: OrderItem[];
   sellOutRows: SellOutRow[];
   products: MergedProduct[];
+  excludedProducts: MergedProduct[];
   boutiqueInfo: BoutiqueInfo;
   summary: ReconciliationSummary;
 }> {
@@ -728,12 +746,16 @@ export async function loadDefaultSpigaDatasets(): Promise<{
 
   const parsedSellIn = parseSellInRows(sellInObjects);
   const sellOutRows = parseSellOutRows(sellOutObjects);
-  const { products, summary } = mergeSellInAndSellOut(parsedSellIn.orders, sellOutRows);
+  const { products, excludedProducts, summary } = mergeSellInAndSellOut(
+    parsedSellIn.orders,
+    sellOutRows,
+  );
 
   return {
     orders: parsedSellIn.orders,
     sellOutRows,
     products,
+    excludedProducts,
     boutiqueInfo: {
       ...DEFAULT_BOUTIQUE_INFO,
       ...parsedSellIn.boutiqueInfo,

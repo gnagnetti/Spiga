@@ -1,19 +1,22 @@
 import React from "react";
 import { MergedProduct, OrderItem } from "../types";
-import { CheckCircle2, Clock } from "lucide-react";
+import { CheckCircle2, Clock, Ban } from "lucide-react";
 
 interface PoComparisonViewProps {
   orders: OrderItem[];
   products: MergedProduct[];
+  excludedProducts: MergedProduct[];
   onSelectPo: (poNumber: string) => void;
 }
 
 export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
   orders,
   products,
+  excludedProducts,
   onSelectPo,
 }) => {
-  const poMap = new Map<
+  // Build PO metadata from orders, then attribute delivered/active quantities from `products`
+  const poMetaMap = new Map<
     string,
     {
       poNumber: string;
@@ -21,69 +24,77 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
       startShip: string;
       completeShip: string;
       status: string;
-      totalUnitsOrdered: number;
-      totalWholesaleNet: number;
-      totalRetail: number;
-      skuKeys: Set<string>;
-      items: OrderItem[];
     }
   >();
 
   orders.forEach((o) => {
-    const existing = poMap.get(o.poNumber) || {
-      poNumber: o.poNumber,
-      linesheet: o.linesheet,
-      startShip: o.startShip,
-      completeShip: o.completeShip,
-      status: o.status,
-      totalUnitsOrdered: 0,
-      totalWholesaleNet: 0,
-      totalRetail: 0,
-      skuKeys: new Set<string>(),
-      items: [],
-    };
-    existing.totalUnitsOrdered += o.unitsOrdered;
-    existing.totalWholesaleNet += o.extendedWholesaleEur;
-    existing.totalRetail += o.extendedRetailEur;
-    existing.skuKeys.add(`${o.styleClean}__${o.colorCode.toUpperCase()}`);
-    existing.items.push(o);
-    poMap.set(o.poNumber, existing);
+    if (!poMetaMap.has(o.poNumber)) {
+      poMetaMap.set(o.poNumber, {
+        poNumber: o.poNumber,
+        linesheet: o.linesheet,
+        startShip: o.startShip,
+        completeShip: o.completeShip,
+        status: o.status,
+      });
+    }
   });
 
-  const poList = Array.from(poMap.values()).sort((a, b) =>
-    a.startShip.localeCompare(b.startShip),
+  const activeKeys = new Set(
+    products.map((p) => `${p.styleClean}__${p.colorCode.toUpperCase()}`),
   );
 
-  // Attribute product received/sold across matching POs (proportionally if SKU spans multiple POs)
-  const getPoPerformance = (poNumber: string) => {
-    const matchingProducts = products.filter((p) => p.poNumbers.includes(poNumber));
-    let received = 0;
-    let sold = 0;
-    let revenue = 0;
+  const poList = Array.from(poMetaMap.values())
+    .map((meta) => {
+      const poActiveOrders = orders.filter(
+        (o) =>
+          o.poNumber === meta.poNumber &&
+          activeKeys.has(`${o.styleClean}__${o.colorCode.toUpperCase()}`),
+      );
+      const totalUnitsOrdered = poActiveOrders.reduce((acc, o) => acc + o.unitsOrdered, 0);
+      const totalWholesaleNet = poActiveOrders.reduce(
+        (acc, o) => acc + o.extendedWholesaleEur,
+        0,
+      );
+      const skuKeys = new Set(
+        poActiveOrders.map((o) => `${o.styleClean}__${o.colorCode.toUpperCase()}`),
+      );
 
-    matchingProducts.forEach((p) => {
-      if (p.poNumbers.length === 1) {
-        received += p.unitsReceived;
-        sold += p.unitsSold;
-        revenue += p.realizedRevenueEur;
-      } else {
-        const poOrd = orders
-          .filter(
-            (o) =>
-              o.poNumber === poNumber &&
-              o.styleClean === p.styleClean &&
-              o.colorCode.toUpperCase() === p.colorCode.toUpperCase(),
-          )
-          .reduce((acc, o) => acc + o.unitsOrdered, 0);
-        const share = p.unitsOrdered > 0 ? poOrd / p.unitsOrdered : 0;
-        received += Math.round(p.unitsReceived * share);
-        sold += Math.round(p.unitsSold * share);
-        revenue += p.realizedRevenueEur * share;
-      }
-    });
+      let received = 0;
+      let sold = 0;
+      let revenue = 0;
 
-    return { received, sold, revenue, matchingProducts };
-  };
+      const matchingProducts = products.filter((p) => p.poNumbers.includes(meta.poNumber));
+      matchingProducts.forEach((p) => {
+        if (p.poNumbers.length === 1) {
+          received += p.unitsReceived;
+          sold += p.unitsSold;
+          revenue += p.realizedRevenueEur;
+        } else {
+          const poOrd = poActiveOrders
+            .filter(
+              (o) =>
+                o.styleClean === p.styleClean &&
+                o.colorCode.toUpperCase() === p.colorCode.toUpperCase(),
+            )
+            .reduce((acc, o) => acc + o.unitsOrdered, 0);
+          const share = p.unitsOrdered > 0 ? poOrd / p.unitsOrdered : 0;
+          received += Math.round(p.unitsReceived * share);
+          sold += Math.round(p.unitsSold * share);
+          revenue += p.realizedRevenueEur * share;
+        }
+      });
+
+      return {
+        ...meta,
+        totalUnitsOrdered,
+        totalWholesaleNet,
+        skuCount: skuKeys.size,
+        received,
+        sold,
+        revenue,
+      };
+    })
+    .sort((a, b) => a.startShip.localeCompare(b.startShip));
 
   return (
     <div className="space-y-6">
@@ -92,17 +103,18 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
           Riepilogo Ordini Sell-In (PO) & Collezioni FW26
         </h2>
         <p className="text-xs text-stone-500">
-          Confronto ordini JOOR approvati, finestre di spedizione, merce ricevuta in boutique e sell-out
+          Confronto ordini consegnati in boutique, finestre di spedizione e performance sell-out
         </p>
       </div>
 
       {/* PO Cards Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {poList.map((po) => {
-          const perf = getPoPerformance(po.poNumber);
           const deliveryPct =
-            po.totalUnitsOrdered > 0 ? (perf.received / po.totalUnitsOrdered) * 100 : 0;
-          const sellOutPct = perf.received > 0 ? (perf.sold / perf.received) * 100 : 0;
+            po.totalUnitsOrdered > 0
+              ? Math.min(100, (po.received / po.totalUnitsOrdered) * 100)
+              : 100;
+          const sellOutPct = po.received > 0 ? (po.sold / po.received) * 100 : 0;
 
           return (
             <div
@@ -144,13 +156,13 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
                   <div>
                     <span className="block text-[10px] text-stone-400 uppercase">Ricevuti</span>
                     <span className="font-serif-luxury text-xl font-semibold text-stone-900">
-                      {perf.received}
+                      {po.received}
                     </span>
                   </div>
                   <div>
                     <span className="block text-[10px] text-stone-400 uppercase">Venduti</span>
                     <span className="font-serif-luxury text-xl font-semibold text-emerald-800">
-                      {perf.sold}
+                      {po.sold}
                     </span>
                   </div>
                 </div>
@@ -158,13 +170,13 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
                 <div className="mt-3 space-y-2 text-xs tabular-nums">
                   <div className="flex justify-between text-stone-600">
                     <span>Consegnato:</span>
-                    <span className="font-mono-tabular font-semibold text-stone-900">
+                    <span className="font-mono-tabular font-semibold text-emerald-800">
                       {deliveryPct.toFixed(1)}%
                     </span>
                   </div>
                   <div className="h-1.5 w-full bg-stone-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-stone-700"
+                      className="h-full bg-emerald-600"
                       style={{ width: `${Math.min(100, deliveryPct)}%` }}
                     />
                   </div>
@@ -177,7 +189,7 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
                   </div>
                   <div className="h-1.5 w-full bg-stone-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-emerald-600"
+                      className="h-full bg-stone-800"
                       style={{ width: `${Math.min(100, sellOutPct)}%` }}
                     />
                   </div>
@@ -193,12 +205,12 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
                   <div className="flex justify-between">
                     <span className="text-stone-500">Fatturato realizzato:</span>
                     <span className="font-semibold text-emerald-800">
-                      €{Math.round(perf.revenue).toLocaleString("it-IT")}
+                      €{Math.round(po.revenue).toLocaleString("it-IT")}
                     </span>
                   </div>
                   <div className="flex justify-between text-[11px] text-stone-400">
-                    <span>SKU distinti:</span>
-                    <span>{po.skuKeys.size}</span>
+                    <span>SKU consegnati:</span>
+                    <span>{po.skuCount}</span>
                   </div>
                 </div>
               </div>
@@ -215,40 +227,42 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
         })}
       </div>
 
-      {/* Summary Table of Pending Delivery Items */}
-      <div className="overflow-hidden rounded-lg border border-amber-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/70 px-4 py-3">
-          <div>
-            <h3 className="font-serif-luxury text-base font-semibold text-amber-950">
-              Articoli Ordinati in Attesa di Consegna / Differenze Ricevuto
-            </h3>
-            <p className="text-xs text-amber-900/80">
-              SKU in cui le unità ricevute in negozio risultano inferiori alle unità ordinate in JOOR
-            </p>
+      {/* Excluded / Undelivered JOOR lines */}
+      {excludedProducts.length > 0 && (
+        <div className="overflow-hidden rounded-lg border border-stone-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Ban className="h-4 w-4 text-stone-500" />
+              <div>
+                <h3 className="font-serif-luxury text-base font-semibold text-stone-900">
+                  Capi Ordine JOOR Iniziale Non Presenti nella Consegna Negozio
+                </h3>
+                <p className="text-xs text-stone-500">
+                  Righe del pre-ordine JOOR escluse dai totali di consegna/stock (tutta la fornitura
+                  ricevuta in negozio pari a 968 pz risulta consegnata al 100%)
+                </p>
+              </div>
+            </div>
+            <span className="font-mono-tabular text-xs font-semibold text-stone-600">
+              {excludedProducts.length} SKU ·{" "}
+              {excludedProducts.reduce((a, p) => a + p.unitsOrdered, 0)} pz
+            </span>
           </div>
-          <span className="font-mono-tabular text-xs font-semibold text-amber-900">
-            {products.filter((p) => p.pendingDelivery > 0).length} SKU con consegna parziale/attesa
-          </span>
-        </div>
 
-        <div className="overflow-x-auto max-h-96">
-          <table className="w-full text-left text-xs text-stone-700">
-            <thead className="border-b border-amber-100 bg-amber-50/40 text-[11px] text-amber-950 uppercase sticky top-0">
-              <tr>
-                <th className="py-2.5 px-4">PO #</th>
-                <th className="py-2.5 px-4">Modello</th>
-                <th className="py-2.5 px-3">Colore</th>
-                <th className="py-2.5 px-3">Categoria</th>
-                <th className="py-2.5 px-3 text-right">Ordinati</th>
-                <th className="py-2.5 px-3 text-right">Ricevuti</th>
-                <th className="py-2.5 px-4 text-right">In Attesa</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {products
-                .filter((p) => p.pendingDelivery > 0)
-                .sort((a, b) => b.pendingDelivery - a.pendingDelivery)
-                .map((p) => (
+          <div className="overflow-x-auto max-h-80">
+            <table className="w-full text-left text-xs text-stone-700">
+              <thead className="border-b border-stone-200 bg-stone-50/70 text-[11px] text-stone-600 uppercase sticky top-0">
+                <tr>
+                  <th className="py-2.5 px-4">PO #</th>
+                  <th className="py-2.5 px-4">Modello</th>
+                  <th className="py-2.5 px-3">Colore</th>
+                  <th className="py-2.5 px-3">Categoria</th>
+                  <th className="py-2.5 px-3 text-right">Q.tà JOOR</th>
+                  <th className="py-2.5 px-4 text-right">Wholesale Netto</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {excludedProducts.map((p) => (
                   <tr key={p.id} className="hover:bg-stone-50">
                     <td className="py-2 px-4 font-mono-tabular text-stone-500">
                       {p.poNumbers.join(", ")}
@@ -262,16 +276,16 @@ export const PoComparisonView: React.FC<PoComparisonViewProps> = ({
                     <td className="py-2 px-3 text-stone-600">{p.colorCode}</td>
                     <td className="py-2 px-3 text-stone-600">{p.silhouette}</td>
                     <td className="py-2 px-3 text-right font-mono-tabular">{p.unitsOrdered}</td>
-                    <td className="py-2 px-3 text-right font-mono-tabular">{p.unitsReceived}</td>
-                    <td className="py-2 px-4 text-right font-mono-tabular font-semibold text-amber-800">
-                      {p.pendingDelivery}
+                    <td className="py-2 px-4 text-right font-mono-tabular">
+                      €{Math.round(p.totalWholesaleEur).toLocaleString("it-IT")}
                     </td>
                   </tr>
                 ))}
-            </tbody>
-          </table>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

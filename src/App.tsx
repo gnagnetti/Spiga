@@ -35,6 +35,7 @@ export default function App() {
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [sellOutRows, setSellOutRows] = useState<SellOutRow[]>([]);
   const [products, setProducts] = useState<MergedProduct[]>([]);
+  const [excludedProducts, setExcludedProducts] = useState<MergedProduct[]>([]);
   const [summary, setSummary] = useState<ReconciliationSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -53,6 +54,7 @@ export default function App() {
       setOrders(data.orders);
       setSellOutRows(data.sellOutRows);
       setProducts(data.products);
+      setExcludedProducts(data.excludedProducts);
       setBoutiqueInfo(data.boutiqueInfo);
       setSummary(data.summary);
       setIsCustomDataset(false);
@@ -78,11 +80,13 @@ export default function App() {
 
   const allPOs = useMemo(() => {
     const s = new Set<string>();
-    orders.forEach((o) => {
-      if (o.poNumber) s.add(o.poNumber);
+    products.forEach((p) => {
+      p.poNumbers.forEach((po) => {
+        if (po && po !== "Store Only") s.add(po);
+      });
     });
     return Array.from(s).sort();
-  }, [orders]);
+  }, [products]);
 
   const filteredProducts = useMemo(() => {
     return products
@@ -210,7 +214,11 @@ export default function App() {
           </div>
         ) : (
           <>
-            <KpiMetrics products={products} orders={orders} />
+            <KpiMetrics
+              products={products}
+              orders={orders}
+              rawJoorOrdered={summary?.rawJoorOrdered}
+            />
 
             <FilterBar
               filters={filters}
@@ -253,6 +261,7 @@ export default function App() {
               <PoComparisonView
                 orders={orders}
                 products={products}
+                excludedProducts={excludedProducts}
                 onSelectPo={(po) => {
                   setFilters((prev) => ({ ...prev, poFilter: po }));
                   setViewMode("lookbook");
@@ -288,7 +297,8 @@ export default function App() {
                 </span>
                 <span>
                   Riconciliazione: {summary.matchedSellOutRows}/{summary.sellOutRows} righe sell-out
-                  abbinate a {summary.distinctSkus} SKU ({summary.distinctStyles} modelli)
+                  abbinate a {summary.distinctSkus} SKU ({summary.distinctStyles} modelli ·{" "}
+                  {summary.totalReceived}/{summary.totalOrdered} pz consegnati)
                 </span>
               </footer>
             )}
@@ -312,6 +322,7 @@ export default function App() {
           setOrders(payload.orders);
           setSellOutRows(payload.sellOutRows);
           setProducts(payload.products);
+          setExcludedProducts(payload.excludedProducts);
           if (Object.keys(payload.boutiqueInfo).length > 0) {
             setBoutiqueInfo((prev) => ({ ...prev, ...payload.boutiqueInfo }));
           }

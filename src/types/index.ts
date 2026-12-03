@@ -118,10 +118,13 @@ export interface ReconciliationSummary {
   matchedSellOutRows: number;
   unmatchedSellOutRows: number;
   totalOrdered: number;
+  rawJoorOrdered: number;
   totalReceived: number;
   totalSold: number;
   totalInStoreStock: number;
   totalPendingDelivery: number;
+  excludedSkus: number;
+  excludedUnits: number;
   distinctStyles: number;
   distinctSkus: number;
 }

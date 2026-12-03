@@ -26,6 +26,7 @@ interface FileUploadModalProps {
     orders: OrderItem[];
     sellOutRows: SellOutRow[];
     products: MergedProduct[];
+    excludedProducts: MergedProduct[];
     boutiqueInfo: Partial<BoutiqueInfo>;
     summary: ReconciliationSummary;
     isCustom: boolean;
@@ -81,11 +82,15 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
         nextSellOut = parsed;
       }
 
-      const { products, summary } = mergeSellInAndSellOut(nextOrders, nextSellOut);
+      const { products, excludedProducts, summary } = mergeSellInAndSellOut(
+        nextOrders,
+        nextSellOut,
+      );
       onDataApplied({
         orders: nextOrders,
         sellOutRows: nextSellOut,
         products,
+        excludedProducts,
         boutiqueInfo: nextInfo,
         summary,
         isCustom: true,
